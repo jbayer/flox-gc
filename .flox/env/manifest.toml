@@ -34,7 +34,20 @@ on-activate = '''
       echo "flox gc finished at $(date) (exit $?)"
     ' > "$log" 2>&1 &
 
-    echo "flox gc started in background — status: $log"
+    # Write straight to the controlling terminal. Plain stdout here goes to
+    # flox's managed activation output, which gets cleared when the short-lived
+    # `-- true` activation tears down — so the line would only flash. /dev/tty
+    # is the terminal itself and survives. Open it via a file descriptor so the
+    # open failing (cron, CI, scripted activation, no controlling terminal)
+    # falls back cleanly to stdout instead of erroring — [ -w /dev/tty ] is not
+    # enough, as the device node tests writable even when it cannot be opened.
+    local msg="flox gc started in background — status: $log"
+    if { exec 3> /dev/tty; } 2>/dev/null; then
+      echo "$msg" >&3
+      exec 3>&-
+    else
+      echo "$msg"
+    fi
   }
 
   run_flox_gc
