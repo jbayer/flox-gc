@@ -1,0 +1,46 @@
+schema-version = "1.13.0"
+
+[install]
+# No packages required. The hook only needs `flox` itself (available in the
+# activation context, the same way flox-upgrade calls `flox --version`) plus
+# POSIX `date`/`mkdir`, which are present on every supported host.
+
+[hook]
+on-activate = '''
+  run_flox_gc() {
+    local cache="${FLOX_ENV_CACHE:-$HOME/.cache/flox-gc}"
+    mkdir -p "$cache"
+    local stamp="$cache/last-gc"
+    local log="$cache/gc.log"
+
+    # Throttle: run at most once per day. The stamp is written up front so a
+    # slow or failing GC costs one launch per day, not a relaunch on every new
+    # shell. Any shell within 24h of the last launch is a near-instant no-op.
+    local now last
+    now=$(date +%s)
+    if [ -f "$stamp" ]; then
+      last=$(cat "$stamp" 2>/dev/null || echo 0)
+      [ $(( now - last )) -lt 86400 ] && return 0
+    fi
+    echo "$now" > "$stamp"
+
+    # Launch detached so shell startup is never blocked by the Nix-store GC.
+    # A small wrapper stamps a start line and the final exit code into the log
+    # (overwritten each run) so the file always shows the latest run's status.
+    # nohup keeps it alive if the activating shell exits (e.g. `-- true`).
+    nohup sh -c '
+      echo "flox gc started at $(date)"
+      flox gc
+      echo "flox gc finished at $(date) (exit $?)"
+    ' > "$log" 2>&1 &
+
+    echo "flox gc started in background — status: $log"
+  }
+
+  run_flox_gc
+
+  [ -n "${FLOX_ENV_PROJECT:-}" ] && cd "$FLOX_ENV_PROJECT"
+'''
+
+[options]
+systems = ["aarch64-darwin", "x86_64-darwin", "aarch64-linux", "x86_64-linux"]
